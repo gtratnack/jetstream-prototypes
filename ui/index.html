@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JetStream order demo</title>
+<style>
+  body { font: 14px system-ui, sans-serif; max-width: 880px; margin: 2rem auto; padding: 0 1rem; }
+  form { display: flex; gap: .5rem; align-items: end; margin: 1rem 0; }
+  label { display: grid; gap: .25rem; font-size: 12px; color: #666; }
+  input, button { font: inherit; padding: .4rem .6rem; }
+  #status { font-size: 12px; color: #666; }
+  #log { font: 12px ui-monospace, monospace; border: 1px solid #ccc; border-radius: 6px;
+         padding: .5rem; height: 22rem; overflow: auto; white-space: pre-wrap; }
+  .placed { color: #1a5fb4; } .reserve { color: #986a00; } .reserved { color: #26a269; }
+</style>
+</head>
+<body>
+<h1>Order demo</h1>
+<div id="status">connecting…</div>
+
+<form id="f">
+  <label>Item <input id="item" value="widget"></label>
+  <label>Qty <input id="qty" type="number" value="3" min="1" style="width:5rem"></label>
+  <button>Place order</button>
+</form>
+
+<div id="log"></div>
+
+<script type="module">
+// nats.js v3 straight from a CDN so the demo needs no Node toolchain.
+import { wsconnect } from "https://esm.sh/@nats-io/nats-core@3";
+import { jetstream } from "https://esm.sh/@nats-io/jetstream@3";
+
+const WS_URL = `ws://${location.hostname}:8080`;
+const $ = (id) => document.getElementById(id);
+const log = (cls, text) => {
+  const d = document.createElement("div");
+  d.className = cls; d.textContent = text;
+  $("log").append(d); $("log").scrollTop = $("log").scrollHeight;
+};
+
+const nc = await wsconnect({ servers: WS_URL, name: "ui" });
+const js = jetstream(nc);
+$("status").textContent = `connected to ${WS_URL}`;
+
+// Ordered consumer over EVENTS: ephemeral, read-only; only new events (not history).
+const consumer = await js.consumers.get("EVENTS", {
+  filter_subjects: ["evt.>"],
+  deliver_policy: "new",
+});
+(async () => {
+  for await (const m of await consumer.consume()) {
+    const kind = m.subject.split(".").pop();
+    log(kind, `${m.subject}  ${m.string()}`);
+  }
+})();
+
+$("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const order = {
+    order_id: crypto.randomUUID().slice(0, 8),
+    item: $("item").value,
+    qty: Number($("qty").value),
+  };
+  // js.publish waits for the COMMANDS stream's ack, so we know the command is durable.
+  const ack = await js.publish("cmd.order.place", JSON.stringify(order));
+  log("cmd", `cmd.order.place  ${JSON.stringify(order)}  (stored seq ${ack.seq})`);
+});
+</script>
+</body>
+</html>

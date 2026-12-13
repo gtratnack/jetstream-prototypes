@@ -1,0 +1,41 @@
+services:
+  nats:
+    image: docker.io/library/nats:2-alpine
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    ports:
+      - "4222:4222"   # client
+      - "8080:8080"   # websocket (browser UI)
+      - "8222:8222"   # monitoring
+    volumes:
+      - ./nats/nats-server.conf:/etc/nats/nats-server.conf:ro,Z
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+  setup:
+    image: docker.io/natsio/nats-box:latest
+    depends_on:
+      nats: { condition: service_healthy }
+    volumes:
+      - ./scripts:/scripts:ro,Z
+    entrypoint: ["/bin/sh", "/scripts/setup-streams.sh"]
+    restart: "no"
+
+  nui:
+    image: ghcr.io/nats-nui/nui:latest
+    ports:
+      - "31311:31311"  # open http://localhost:31311, add connection nats://nats:4222
+    depends_on: [nats]
+
+  ui:
+    image: docker.io/library/nginx:alpine
+    ports:
+      - "3000:80"
+    volumes:
+      - ./ui:/usr/share/nginx/html:ro,Z
+
+volumes:
+  nats-data:
