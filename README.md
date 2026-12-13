@@ -13,7 +13,7 @@ UI ◀── evt.> ── EVENTS ──▶ C++ processor (durable) ──evt.inv
 
 ## Prerequisites (Podman, rootless)
 
-`podman` is installed but has no compose provider. Install one:
+`podman compose` needs a compose provider:
 
 ```bash
 sudo apt install podman-compose
@@ -45,8 +45,11 @@ Open http://localhost:3000 and place an order. In NUI, add a connection to `nats
 
 ## Status
 
-Scaffolded, **not yet run end to end**. Only `go build`/`go vet` and a Python syntax check have been done.
-Unverified: stream setup script flags, C++ build against nats.c, nats-py ordered-consumer behaviour, UI CDN imports.
+Run end to end on 2026-12-13: orders placed from the browser UI and with the `nats` CLI went through the Go
+orchestrator and C++ processor, and the Python replay showed all three events for each.
+
+If a native `nats-server` already holds port 4222, change the compose mapping to `"14222:4222"` and set
+`NATS_URL=nats://127.0.0.1:14222` for the Go and C++ services (`--url` for `replay.py`).
 
 ## Benchmarks (`bench/`)
 
