@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -23,7 +24,11 @@ type Order struct {
 
 func main() {
 	url := getenv("NATS_URL", nats.DefaultURL)
-	nc, err := nats.Connect(url, nats.Name("orchestrator-go"))
+	nkey, err := nats.NkeyOptionFromSeed(getenv("NATS_NKEY", "../secrets/orchestrator.nk"))
+	if err != nil {
+		log.Fatalf("nkey (run scripts/gen-keys.sh first): %v", err)
+	}
+	nc, err := nats.Connect(url, nats.Name("orchestrator-go"), nkey)
 	if err != nil {
 		log.Fatalf("connect: %v", err)
 	}
@@ -39,7 +44,7 @@ func main() {
 
 	cons, err := js.CreateOrUpdateConsumer(ctx, "COMMANDS", jetstream.ConsumerConfig{
 		Durable:       "orchestrator",
-		FilterSubject: "cmd.order.place",
+		FilterSubject: "cmd.*.order.place",
 		AckPolicy:     jetstream.AckExplicitPolicy,
 		AckWait:       30 * time.Second,
 		MaxDeliver:    5,
@@ -66,10 +71,13 @@ func handle(ctx context.Context, js jetstream.JetStream, msg jetstream.Msg) {
 		_ = msg.Term() // never redeliver a poison message
 		return
 	}
+	// cmd.<userId>.order.place: NATS permissions guarantee the sender is that user,
+	// so the subject is trustworthy where the payload is not.
+	user := strings.Split(msg.Subject(), ".")[1]
 	o.TS = time.Now().UTC().Format(time.RFC3339Nano)
 
 	// order.placed is the fact; inventory.reserve is the follow-up work item.
-	for _, subj := range []string{"evt.order.placed", "evt.inventory.reserve"} {
+	for _, subj := range []string{"evt." + user + ".order.placed", "evt." + user + ".inventory.reserve"} {
 		if err := publish(ctx, js, subj, o); err != nil {
 			log.Printf("publish %s failed: %v (will redeliver)", subj, err)
 			_ = msg.Nak()
@@ -77,7 +85,7 @@ func handle(ctx context.Context, js jetstream.JetStream, msg jetstream.Msg) {
 		}
 	}
 	_ = msg.Ack()
-	log.Printf("handled order %s", o.OrderID)
+	log.Printf("handled order %s for user %s", o.OrderID, user)
 }
 
 func publish(ctx context.Context, js jetstream.JetStream, subject string, o Order) error {

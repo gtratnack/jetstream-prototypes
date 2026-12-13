@@ -23,8 +23,16 @@ Other tools used locally: Go (have), CMake + a C++20 compiler + git (`sudo apt i
 
 ## Run
 
+Generate the dev NKeys once (writes `.env` and `secrets/`, both gitignored):
+
 ```bash
-podman compose up -d          # nats, stream setup, NUI (:31311), UI (:3000)
+./scripts/gen-keys.sh
+```
+
+If containers from before authentication was added still exist, remove them first with `podman compose down`.
+
+```bash
+podman compose up -d --build  # nats, keycloak, auth, stream setup, NUI (:31311), UI (:3000)
 podman compose logs setup     # should show COMMANDS and EVENTS created
 ```
 
@@ -41,14 +49,44 @@ cd replay-py && python3 -m venv .venv && .venv/bin/pip install -r requirements.t
 .venv/bin/python replay.py --from-seq 1 --no-follow
 ```
 
-Open http://localhost:3000 and place an order. In NUI, add a connection to `nats://localhost:4222`.
+Open http://localhost:3000, log in as `alice` / `alice` or `bob` / `bob`, and place an order. Keycloak takes a
+little while to start; until then login returns 502. In NUI, add a connection to `nats://nats:4222` with the NKey
+seed in `secrets/admin.nk`.
+
+## Authentication and authorization
+
+```
+browser ──login──▶ auth service ◀──▶ Keycloak (:8081)
+        ◀─ Set-Cookie nats_token (HttpOnly)
+browser ──ws /nats + cookie──▶ NATS ──auth callout──▶ auth service
+                               NATS ◀─ signed user JWT (subjects, expiry)
+```
+
+| Who | Logs in with | May |
+|---|---|---|
+| Browser user | Keycloak, then session cookie | publish `cmd.<userId>.order.place`; subscribe `evt.<userId>.>` and `_INBOX_<userId>.>` |
+| orchestrator, processor | NKey | only the subjects and JetStream API calls each needs (`nats/nats-server.conf`) |
+| setup, NUI, replay.py | admin NKey | everything |
+
+- nginx serves the page, `/auth/` and `/nats` from one origin, so the cookie reaches all three.
+- The user JWT lasts 5 minutes (`JWT_TTL`). NATS then disconnects the browser, which reconnects and is checked again.
+  Events published during that brief reconnect are not shown, because the page uses plain subscriptions.
+- Logging out ends the app session. A connection opened elsewhere with it lasts until its JWT expires, and the
+  Keycloak single sign-on session stays, so "Log in" may not ask for a password again.
+
+Demo only. Before real use it needs TLS (the cookie gets `Secure` when `APP_URL` is `https://`), real Keycloak
+credentials and a persistent database, and sessions stored outside the auth service's memory.
 
 ## Status
 
 Run end to end on 2026-12-13: orders placed from the browser UI and with the `nats` CLI went through the Go
 orchestrator and C++ processor, and the Python replay showed all three events for each.
 
-If a native `nats-server` already holds port 4222, change the compose mapping to `"14222:4222"` and set
+Authentication was added afterwards and checked with two users: orders flowed, each user saw only their own events,
+cross-user and JetStream API requests were refused, and the page's script reconnected after token expiry. The page
+was run under Node with a stand-in DOM, not yet in a real browser.
+
+If a native `nats-server` already holds port 4222, start with `NATS_PORT=14222 podman compose up -d --build` and set
 `NATS_URL=nats://127.0.0.1:14222` for the Go and C++ services (`--url` for `replay.py`).
 
 ## Benchmarks (`bench/`)

@@ -1,2 +1,5 @@
 processor-cpp/build/
 replay-py/.venv/
+.env
+.env.tmp
+secrets/

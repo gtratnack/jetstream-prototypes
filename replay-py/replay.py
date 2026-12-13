@@ -6,7 +6,9 @@ the durable `processor` consumer. Examples:
 
   replay.py                         # everything, then keep following
   replay.py --from-seq 10 --no-follow
-  replay.py --since 15m --subject 'evt.inventory.>'
+  replay.py --since 15m --subject 'evt.*.inventory.>'
+
+Connects with the admin NKey, so it sees every user's events.
 """
 import argparse
 import asyncio
@@ -29,6 +31,7 @@ def parse_duration(s: str) -> timedelta:
 async def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--url", default=os.getenv("NATS_URL", "nats://127.0.0.1:4222"))
+    p.add_argument("--nkey", default=os.getenv("NATS_NKEY", "../secrets/admin.nk"), help="NKey seed file")
     p.add_argument("--subject", default="evt.>")
     p.add_argument("--from-seq", type=int)
     p.add_argument("--since", type=parse_duration)
@@ -42,7 +45,7 @@ async def main() -> None:
         cfg.deliver_policy = DeliverPolicy.BY_START_TIME
         cfg.opt_start_time = (datetime.now(timezone.utc) - args.since).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    nc = await nats.connect(args.url, name="replay-py")
+    nc = await nats.connect(args.url, name="replay-py", nkeys_seed=args.nkey)
     js = nc.jetstream()
 
     # ordered_consumer=True: server-side flow control, auto-recreated on gaps, no acks.

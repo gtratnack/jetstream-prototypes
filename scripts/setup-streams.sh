@@ -1,15 +1,16 @@
 #!/bin/sh
 # Idempotently create the streams. Run by the `setup` service in docker-compose (nats-box image),
-# or by hand: NATS_URL=nats://localhost:4222 ./scripts/setup-streams.sh
+# or by hand: NATS_URL=nats://localhost:4222 NATS_NKEY=secrets/admin.nk ./scripts/setup-streams.sh
 set -eu
 URL="${NATS_URL:-nats://nats:4222}"
+NKEY="${NATS_NKEY:-/secrets/admin.nk}"
 
 ensure() {
   name="$1"; shift
-  if nats --server "$URL" stream info "$name" >/dev/null 2>&1; then
+  if nats --server "$URL" --nkey "$NKEY" stream info "$name" >/dev/null 2>&1; then
     echo "stream $name exists"
   else
-    nats --server "$URL" stream add "$name" "$@" --defaults
+    nats --server "$URL" --nkey "$NKEY" stream add "$name" "$@" --defaults
   fi
 }
 
